@@ -1,0 +1,7 @@
+[project]
+name = "face-blur"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "opencv-python>=5.1.0.95",
+]

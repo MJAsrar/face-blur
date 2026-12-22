@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.DS_Store
+.claude/
+
+# Your videos, and what the app remembers about them
+saved/
+*.mp4
+*.mov
+*.m4v
+*.mkv
+*.avi
+*.webm

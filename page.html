@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Face Blur</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: dark;
+  --back: #161718;
+  --panel: #1f2123;
+  --raised: #2c2f32;
+  --line: #34373a;
+  --text: #edeeee;
+  --quiet: #a3a7aa;
+  --accent: #f4b740;
+  --accent-text: #241a02;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  background: var(--back); color: var(--text);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased; overflow: hidden;
+}
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.button {
+  height: 34px; padding: 0 14px; border-radius: 8px; background: var(--raised);
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  font-weight: 500; font-variant-numeric: tabular-nums; transition: background-color .12s;
+}
+.button svg { width: 16px; height: 16px; }
+.button:disabled { opacity: .45; cursor: default; }
+.button.icon { width: 34px; padding: 0; justify-content: center; }
+.button.main { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.button[aria-pressed="true"] { background: var(--text); color: var(--back); }
+@media (hover: hover) {
+  .button:not(:disabled):not([aria-pressed="true"]):hover { background: #393d41; }
+  .button.main:not(:disabled):hover { background: #ffc85c; }
+}
+
+/* Before a video is ready */
+#start { height: 100%; display: grid; place-content: center; justify-items: center; gap: 22px; padding: 24px; text-align: center; }
+#start h1 { font-size: 26px; font-weight: 600; letter-spacing: -.015em; overflow-wrap: anywhere; }
+#start .button.main { height: 42px; padding: 0 20px; font-size: 15px; }
+#search { width: min(340px, 80vw); display: grid; gap: 10px; color: var(--quiet); }
+#search div { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius: 3px; background: var(--raised); overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--raised); }
+progress::-webkit-progress-value { background: var(--accent); }
+progress::-moz-progress-bar { background: var(--accent); }
+.problem { color: #ff9d8a; max-width: 46ch; }
+
+/* The editor */
+#editor { height: 100%; display: grid; grid-template: 58px minmax(0, 1fr) / minmax(0, 1fr) 332px; }
+header { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+header h1 { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; }
+#saved { color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#save { min-width: 112px; justify-content: center; }
+
+main { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; }
+#stage { position: relative; display: grid; place-items: center; margin: 16px 16px 0; min-height: 0; overflow: hidden; }
+#picture { position: relative; border-radius: 6px; overflow: hidden; background: #000; }
+#picture > * { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#player { opacity: 0; pointer-events: none; }
+#marks { touch-action: none; user-select: none; -webkit-user-select: none; }
+#marks ellipse { fill: transparent; stroke: transparent; stroke-width: 2; vector-effect: non-scaling-stroke; cursor: pointer; }
+#marks .lit, #marks .face:focus-visible { stroke: var(--accent); outline: none; }
+#marks .blur { cursor: move; }
+#marks .blur:hover, #marks .blur.chosen, #marks .draft { stroke: #fff; }
+#marks .grip { fill: #fff; stroke: #0008; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#stage:has(.drawing), #marks.drawing * { cursor: crosshair; }
+@media (hover: hover) { #marks:not(.drawing) .face:hover { stroke: var(--accent); } }
+
+#menu { position: absolute; z-index: 2; display: grid; min-width: 172px; padding: 5px; border-radius: 10px; background: var(--raised); box-shadow: 0 8px 28px #0009, 0 0 0 1px #ffffff14; }
+#menu button { padding: 7px 10px; border-radius: 6px; text-align: left; }
+#menu button:hover, #menu button:focus-visible { background: #43484d; outline: none; }
+
+#controls { padding: 12px 16px 14px; display: grid; gap: 10px; }
+#controls > div:last-child { display: flex; align-items: center; gap: 8px; }
+#clock { color: var(--quiet); font-variant-numeric: tabular-nums; margin: 0 auto 0 6px; }
+
+/* Rows share the range input's inset, so everything lines up with its thumb. */
+#timeline { --thumb: 14px; display: grid; gap: 4px; }
+.row { position: relative; height: 8px; margin: 0 calc(var(--thumb) / 2); }
+.row i { position: absolute; top: 2px; height: 4px; min-width: 3px; border-radius: 2px; background: var(--accent); }
+#bars { height: 22px; }
+.bar { position: absolute; top: 2px; height: 18px; min-width: 4px; border-radius: 4px; background: #595f65; cursor: pointer; }
+.bar.chosen { background: #d9dcde; z-index: 1; }
+.bar b { position: absolute; top: 7px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #111; }
+.bar button { position: absolute; top: -2px; width: 12px; height: 22px; border-radius: 4px; background: #fff; cursor: ew-resize; touch-action: none; }
+.bar button::after { content: ""; position: absolute; inset: 6px 5px; background: #0007; }
+.bar .from { left: -12px; }
+.bar .to { right: -12px; }
+#seek { appearance: none; width: 100%; height: 18px; margin: 0; background: none; cursor: pointer; }
+#seek:focus-visible { outline: none; }
+#seek:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+#seek:focus-visible::-moz-range-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+#seek::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #474b4f; }
+#seek::-moz-range-track { height: 4px; border-radius: 2px; background: #474b4f; }
+#seek::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: #fff; }
+#seek::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #fff; }
+
+aside { background: var(--panel); border-left: 1px solid var(--line); padding: 18px 16px 24px; overflow-y: auto; }
+aside h2, summary { font-size: 14px; font-weight: 600; }
+.people { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0 26px; }
+.card { position: relative; padding: 0; aspect-ratio: 1; border-radius: 10px; background: #000; }
+.card img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff1c; }
+.card.lit::after { box-shadow: inset 0 0 0 2px #ffffffb0; }
+.card[aria-pressed="true"]::after { box-shadow: inset 0 0 0 3px var(--accent); }
+.card[aria-pressed="mixed"]::after { box-shadow: none; border: 3px dashed var(--accent); }
+.card svg { position: absolute; right: 7px; bottom: 7px; width: 24px; height: 24px; padding: 4px; border-radius: 50%; background: var(--accent); color: var(--accent-text); }
+.card[aria-pressed="false"] svg { display: none; }
+summary { cursor: pointer; }
+#blurs { list-style: none; padding: 0; margin: 10px 0 26px; }
+#blurs li { display: flex; border-radius: 8px; }
+#blurs li.chosen { background: var(--raised); }
+#blurs button:first-child { flex: 1; padding: 8px 10px; text-align: left; font-variant-numeric: tabular-nums; }
+#blurs button:last-child { width: 36px; display: grid; place-items: center; color: var(--quiet); }
+#blurs button:last-child:hover { color: var(--text); }
+#blurs svg { width: 16px; height: 16px; }
+
+@media (max-width: 760px) {
+  body { overflow: auto; }
+  #editor { height: auto; grid-template: auto 56vh auto / 1fr; }
+  header { flex-wrap: wrap; padding: 10px 16px; }
+  aside { border: 0; border-top: 1px solid var(--line); }
+  .people { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
+}
+</style>
+</head>
+<body>
+
+<svg hidden>
+  <symbol id="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="icon-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/></symbol>
+  <symbol id="icon-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4.5" height="16" rx="1.2"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.2"/></symbol>
+  <symbol id="icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5 3.5 9.5 8 14"/><path d="M4 9.5h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="icon-bin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/></symbol>
+</svg>
+
+<section id="start">
+  <h1 id="title">Blur faces in a video</h1>
+  <p id="problem" class="problem" role="alert" hidden></p>
+  <button id="choose" class="button main">Choose a video</button>
+  <div id="search" hidden>
+    <progress id="bar" max="1" aria-labelledby="doing"></progress>
+    <div><span id="doing"></span><span id="percent"></span></div>
+  </div>
+</section>
+
+<div id="editor" hidden>
+  <header>
+    <h1 id="name"></h1>
+    <span id="saved" role="status"></span>
+    <button id="reveal" class="button" hidden>Show in Finder</button>
+    <button id="other" class="button">Open another</button>
+    <button id="save" class="button main">Save video</button>
+  </header>
+
+  <main>
+    <div id="stage">
+      <div id="picture">
+        <video id="player" playsinline preload="auto"></video>
+        <canvas id="canvas"></canvas>
+        <svg id="marks" aria-label="Faces in this frame"></svg>
+      </div>
+      <div id="menu" role="menu" hidden></div>
+    </div>
+    <div id="controls">
+      <div id="timeline">
+        <div id="spans" class="row"></div>
+        <input id="seek" type="range" min="0" value="0" aria-label="Position">
+        <div id="bars" class="row"></div>
+      </div>
+      <div>
+        <button id="play" class="button icon" aria-label="Play"><svg><use href="#icon-play"/></svg></button>
+        <span id="clock"></span>
+        <button id="undo" class="button icon" aria-label="Undo" title="Undo"><svg><use href="#icon-undo"/></svg></button>
+        <button id="draw" class="button" aria-pressed="false">Draw a blur</button>
+      </div>
+    </div>
+  </main>
+
+  <aside>
+    <h2 id="ask">Click anyone who should stay visible</h2>
+    <div id="people" class="people"></div>
+    <div id="drawn" hidden>
+      <h2>Drawn blurs</h2>
+      <ul id="blurs"></ul>
+    </div>
+    <details id="more" hidden>
+      <summary>Brief glimpses</summary>
+      <div id="brief" class="people"></div>
+    </details>
+  </aside>
+</div>
+
+<script>
+const $ = id => document.getElementById(id)
+const video = $("player"), canvas = $("canvas"), marks = $("marks")
+const context = canvas.getContext("2d")
+const tiny = Object.assign(document.createElement("canvas"), { width: 4, height: 4 })
+const tinyContext = tiny.getContext("2d")
+
+let project = null      // everything the search found
+let visible = new Set() // pieces that stay visible; everything else is blurred
+let drawn = []          // blurs added by hand
+let past = [], future = []
+let frame = 0
+let lit = null          // the person being pointed at
+let chosen = null       // the drawn blur being edited
+let drawing = false
+let owner = {}          // which person each piece belongs to
+
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
+const clock = i => {
+  const seconds = Math.floor(i / project.rate + 1e-6)
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
+}
+const icon = name => `<svg aria-hidden="true"><use href="#icon-${name}"/></svg>`
+
+// Talking to the app
+
+async function ask(route, options) {
+  const response = await fetch(route, options).catch(() => null)
+  // No answer, or a newer copy of the app that doesn't know this page
+  if (!response || response.status === 404) {
+    throw new Error("The app has stopped. Start it again, then use the new page it opens.")
+  }
+  const answer = await response.json()
+  if (!response.ok) throw new Error(answer.error)
+  return answer
+}
+
+const send = (route, body) => ask(route, { method: "POST", body: body && JSON.stringify(body) })
+const lost = error => problem(error.message)
+
+function problem(text) {
+  if (project) { $("saved").textContent = text; $("saved").classList.toggle("problem", !!text) }
+  else { $("problem").textContent = text; $("problem").hidden = !text }
+}
+
+let watching
+async function watch() {
+  clearTimeout(watching)
+  try {
+    const state = await ask("state")
+    await show(state)
+    if (state.asking || state.stage === "search" || state.saving?.stage === "saving") watching = setTimeout(watch, 300)
+  } catch (error) { lost(error) }
+}
+
+async function show(state) {
+  $("choose").disabled = state.asking
+  $("other").disabled = state.asking || state.saving?.stage === "saving"
+  if (project && state.id !== project.id) stop()
+  if (state.stage === "ready") {
+    if (!project) await start()
+    showSaving(state.saving)
+    return
+  }
+  if (project) stop()
+  const searching = state.stage === "search"
+  $("start").hidden = false
+  $("editor").hidden = true
+  $("title").textContent = searching ? state.name : "Blur faces in a video"
+  $("search").hidden = !searching
+  $("choose").hidden = searching
+  if (searching) {
+    $("bar").value = state.progress
+    $("percent").textContent = `${Math.floor(state.progress * 100)}%`
+    $("doing").textContent = state.doing
+  }
+  problem(state.error || "")
+}
+
+function showSaving(saving) {
+  const busy = saving.stage === "saving"
+  $("save").disabled = busy
+  $("save").textContent = busy ? `Saving ${Math.floor(saving.progress * 100)}%` : "Save video"
+  $("reveal").hidden = saving.stage !== "saved"
+  problem(saving.stage === "error" ? saving.error : "")
+  if (saving.stage === "saved") $("saved").textContent = `Saved as ${saving.name}`
+}
+
+const choose = () => send("open").then(watch).catch(lost)
+
+// Opening and closing the editor
+
+async function start() {
+  project = await ask("project")
+  visible = new Set(project.choices.visible)
+  drawn = project.choices.drawn
+  past = []; future = []; frame = 0; lit = chosen = null
+  owner = {}
+  project.people.forEach((person, n) => person.pieces.forEach(piece => owner[piece] = n))
+
+  $("start").hidden = true
+  $("editor").hidden = false
+  $("name").textContent = document.title = project.name
+  $("seek").max = project.count - 1
+  $("seek").value = 0
+  marks.setAttribute("viewBox", `0 0 ${project.width} ${project.height}`)
+  marks.replaceChildren()
+  shapes.clear()
+  buildCards()
+  resize()
+  video.src = `preview?${Date.now()}`
+  render()
+}
+
+function stop() {
+  project = null
+  video.pause()
+  video.removeAttribute("src")
+  video.load()
+  document.title = "Face Blur"
+}
+
+function resize() {
+  if (!project) return
+  const room = $("stage").getBoundingClientRect()
+  const scale = Math.min(room.width / project.width, room.height / project.height)
+  $("picture").style.width = `${Math.floor(project.width * scale)}px`
+  $("picture").style.height = `${Math.floor(project.height * scale)}px`
+  closeMenu()
+  paint()
+}
+new ResizeObserver(resize).observe($("stage"))
+
+// Choices, with undo
+
+const choices = () => ({ id: project.id, visible: [...visible], drawn })
+const snapshot = () => JSON.stringify({ visible: [...visible], drawn })
+
+function restore(text) {
+  const saved = JSON.parse(text)
+  visible = new Set(saved.visible)
+  drawn = saved.drawn
+  if (!drawn.some(blur => blur.id === chosen)) chosen = null
+}
+
+function changed(before) {
+  if (before === snapshot()) return
+  past.push(before)
+  future = []
+  keep()
+  render()
+}
+
+function step(from, to) {
+  if (!from.length) return
+  to.push(snapshot())
+  restore(from.pop())
+  keep()
+  render()
+}
+
+let keeping
+function keep() {
+  clearTimeout(keeping)
+  keeping = setTimeout(() => { keeping = null; send("choices", choices()).catch(lost) }, 300)
+}
+addEventListener("pagehide", () => {
+  if (keeping && project) navigator.sendBeacon("choices", JSON.stringify(choices()))
+})
+
+function setVisible(pieces, on) {
+  const before = snapshot()
+  pieces.forEach(piece => on ? visible.add(piece) : visible.delete(piece))
+  changed(before)
+}
+
+function standing(person) {
+  const count = person.pieces.filter(piece => visible.has(piece)).length
+  return count === 0 ? "false" : count === person.pieces.length ? "true" : "mixed"
+}
+
+// Where things are at a frame
+
+const boxAt = (piece, i) => project.pieces[piece].boxes[i - project.pieces[piece].first]
+
+function ovalAt(piece, i) {
+  const box = boxAt(piece, i)
+  if (!box) return null
+  const [x, y, w, h] = box, grow = 1 + project.padding
+  return { x: x + w / 2, y: y + h / 2, rx: w / 2 * grow + 2, ry: h / 2 * grow + 2 }
+}
+
+// The same sums as drawn_boxes in app.py: a drawn blur moves with the camera, and
+// smoothly between the places it was put.
+function drawnAt(blur, i) {
+  if (i < blur.start || i > blur.end) return null
+  const keys = blur.keys
+  const before = keys.findLast(key => key.i <= i) || keys[0]
+  const after = keys.find(key => key.i >= i) || keys.at(-1)
+  const gap = after.i - before.i, t = gap ? (i - before.i) / gap : 0
+  const [ax, ay] = project.camera[before.i], [bx, by] = project.camera[after.i], [cx, cy] = project.camera[i]
+  const mix = (a, b) => a * (1 - t) + b * t
+  return {
+    x: mix(before.x - ax, after.x - bx) + cx, y: mix(before.y - ay, after.y - by) + cy,
+    rx: mix(before.rx, after.rx), ry: mix(before.ry, after.ry),
+  }
+}
+
+function shotAt(i) {
+  const start = project.cuts.findLast(cut => cut <= i) ?? 0
+  const next = project.cuts.find(cut => cut > i) ?? project.count
+  return [start, next - 1]
+}
+
+// Drawing the picture
+
+function paint() {
+  if (!project || video.readyState < 2) return
+  if (canvas.width !== video.videoWidth) {
+    canvas.width = video.videoWidth
+    canvas.height = video.videoHeight
+  }
+  context.drawImage(video, 0, 0, canvas.width, canvas.height)
+  for (const piece in project.pieces) {
+    if (!visible.has(piece)) hide(ovalAt(piece, frame))
+  }
+  drawn.forEach(blur => hide(drawnAt(blur, frame)))
+}
+
+function hide(oval) {
+  if (!oval) return
+  const scale = canvas.width / project.width
+  const x = oval.x * scale, y = oval.y * scale, rx = oval.rx * scale, ry = oval.ry * scale
+  const left = Math.max(0, x - rx), top = Math.max(0, y - ry)
+  const width = Math.min(canvas.width, x + rx) - left, height = Math.min(canvas.height, y + ry) - top
+  if (width < 1 || height < 1) return
+  tinyContext.imageSmoothingQuality = context.imageSmoothingQuality = "high"
+  tinyContext.drawImage(canvas, left, top, width, height, 0, 0, 4, 4)
+  context.save()
+  context.beginPath()
+  context.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2)
+  context.clip()
+  context.drawImage(tiny, left, top, width, height)
+  context.restore()
+}
+
+// Shapes to point at, on top of the picture
+
+const shapes = new Map()
+
+function shape(key, tag, name) {
+  if (!shapes.has(key)) {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag)
+    element.setAttribute("class", name)
+    shapes.set(key, element)
+  }
+  return shapes.get(key)
+}
+
+function place(element, oval) {
+  element.setAttribute("cx", oval.x)
+  element.setAttribute("cy", oval.y)
+  element.setAttribute("rx", oval.rx)
+  element.setAttribute("ry", oval.ry)
+}
+
+function mark() {
+  const wanted = []
+  const faces = Object.keys(project.pieces)
+    .map(piece => [piece, ovalAt(piece, frame)])
+    .filter(([, oval]) => oval)
+    .sort((a, b) => b[1].rx * b[1].ry - a[1].rx * a[1].ry) // small ones on top
+  for (const [piece, oval] of faces) {
+    const element = shape(`face ${piece}`, "ellipse", "face")
+    element.dataset.piece = piece
+    element.classList.toggle("lit", owner[piece] === lit)
+    place(element, oval)
+    wanted.push(element)
+  }
+  for (const blur of drawn) {
+    const oval = drawnAt(blur, frame)
+    if (!oval) continue
+    const element = shape(`blur ${blur.id}`, "ellipse", "blur")
+    element.dataset.blur = blur.id
+    element.classList.toggle("chosen", blur.id === chosen)
+    place(element, oval)
+    wanted.push(element)
+    if (blur.id !== chosen) continue
+    const size = 6 * project.width / ($("picture").clientWidth || 1)
+    for (const [corner, dx, dy] of [["nw", -1, -1], ["ne", 1, -1], ["sw", -1, 1], ["se", 1, 1]]) {
+      const grip = shape(`grip ${corner}`, "circle", "grip")
+      grip.dataset.grip = blur.id
+      grip.setAttribute("cx", oval.x + dx * oval.rx * Math.SQRT1_2)
+      grip.setAttribute("cy", oval.y + dy * oval.ry * Math.SQRT1_2)
+      grip.setAttribute("r", size)
+      grip.style.cursor = dx === dy ? "nwse-resize" : "nesw-resize"
+      wanted.push(grip)
+    }
+  }
+  if (draft) {
+    const element = shape("draft", "ellipse", "draft")
+    place(element, draft)
+    wanted.push(element)
+  }
+  const now = [...marks.children]
+  if (now.length !== wanted.length || now.some((element, n) => element !== wanted[n])) {
+    marks.replaceChildren(...wanted)
+  }
+}
+
+// Using the picture: click a face, draw a blur, move or resize one
+
+let draft = null, drag = null
+
+function point(event) {
+  const area = marks.getBoundingClientRect()
+  return {
+    x: (event.clientX - area.left) / area.width * project.width,
+    y: (event.clientY - area.top) / area.height * project.height,
+  }
+}
+
+marks.addEventListener("pointerdown", event => {
+  if (event.button) return
+  closeMenu()
+  const at = point(event), { piece, blur, grip } = event.target.dataset
+  if (drawing) drag = { kind: "draw", from: at }
+  else if (grip || blur) {
+    chosen = grip || blur
+    video.pause()
+    const oval = drawnAt(drawn.find(b => b.id === chosen), frame)
+    drag = { kind: grip ? "resize" : "move", from: at, oval, before: snapshot() }
+  } else {
+    chosen = null
+    if (piece) drag = { kind: "click", piece, x: event.clientX, y: event.clientY }
+  }
+  if (drag) marks.setPointerCapture(event.pointerId)
+  render()
+})
+
+// A face at the edge is easier to cover from outside the picture.
+$("stage").addEventListener("pointerdown", event => {
+  if (!drawing || drag || event.button) return
+  event.preventDefault()
+  drag = { kind: "draw", from: point(event) }
+  marks.setPointerCapture(event.pointerId)
+})
+
+marks.addEventListener("pointermove", event => {
+  if (!drag) return
+  const at = point(event), from = drag.from
+  if (drag.kind === "draw") {
+    draft = {
+      x: (at.x + from.x) / 2, y: (at.y + from.y) / 2,
+      rx: Math.abs(at.x - from.x) / 2, ry: Math.abs(at.y - from.y) / 2,
+    }
+    mark()
+  } else if (drag.kind === "move") {
+    put({ ...drag.oval, x: drag.oval.x + at.x - from.x, y: drag.oval.y + at.y - from.y })
+  } else if (drag.kind === "resize") {
+    const least = project.width / 100
+    put({
+      ...drag.oval,
+      rx: Math.max(least, Math.abs(at.x - drag.oval.x) * Math.SQRT2),
+      ry: Math.max(least, Math.abs(at.y - drag.oval.y) * Math.SQRT2),
+    })
+  }
+})
+
+marks.addEventListener("pointerup", event => {
+  const done = drag
+  drag = null
+  if (!done) return
+  if (done.kind === "click") return openMenu(done.piece, event)
+  if (done.kind !== "draw") return changed(done.before)
+  const oval = draft
+  draft = null
+  if (oval && Math.min(oval.rx, oval.ry) > project.width / 200) add(oval)
+  else mark()
+})
+
+marks.addEventListener("pointercancel", () => {
+  if (drag?.before) restore(drag.before)
+  drag = draft = null
+  render()
+})
+
+/* Remember where the chosen blur was put at this frame. */
+function put(oval) {
+  const blur = drawn.find(b => b.id === chosen)
+  blur.keys = blur.keys.filter(key => key.i !== frame).concat({ i: frame, ...oval }).sort((a, b) => a.i - b.i)
+  paint()
+  mark()
+}
+
+function add(oval) {
+  const before = snapshot()
+  const [, last] = shotAt(frame)
+  const id = `${Date.now()}`
+  drawn.push({ id, start: frame, end: Math.min(last, frame + Math.round(3 * project.rate)), keys: [{ i: frame, ...oval }] })
+  chosen = id
+  setDrawing(false)
+  changed(before)
+}
+
+function remove(id) {
+  const before = snapshot()
+  drawn = drawn.filter(blur => blur.id !== id)
+  if (chosen === id) chosen = null
+  changed(before)
+}
+
+function setDrawing(on) {
+  drawing = on
+  if (on) { video.pause(); closeMenu(); chosen = null }
+  marks.classList.toggle("drawing", on)
+  $("draw").setAttribute("aria-pressed", on)
+  if (project) render()
+}
+
+// The menu on a face
+
+function openMenu(piece, event) {
+  video.pause()
+  const person = project.people[owner[piece]], on = visible.has(piece)
+  const options = [[on ? "Blur" : "Don't blur", person.pieces]]
+  if (person.pieces.length > 1) options.push([`${options[0][0]} this part only`, [piece]])
+  $("menu").replaceChildren(...options.map(([text, pieces]) => {
+    const button = Object.assign(document.createElement("button"), { textContent: text })
+    button.setAttribute("role", "menuitem")
+    button.onclick = () => { closeMenu(); setVisible(pieces, !on) }
+    return button
+  }))
+  lit = owner[piece]
+  $("menu").hidden = false
+  const stage = $("stage").getBoundingClientRect(), menu = $("menu")
+  menu.style.left = `${clamp(event.clientX - stage.left + 6, 0, stage.width - menu.offsetWidth)}px`
+  menu.style.top = `${clamp(event.clientY - stage.top + 6, 0, stage.height - menu.offsetHeight)}px`
+  menu.firstChild.focus({ focusVisible: false })
+  document.querySelector(`[data-person="${lit}"]`)?.scrollIntoView({ block: "nearest" })
+  render()
+}
+
+function closeMenu() {
+  if ($("menu").hidden) return
+  $("menu").hidden = true
+  lit = null
+  if (project) render()
+}
+addEventListener("pointerdown", event => {
+  if (!$("menu").contains(event.target) && !marks.contains(event.target)) closeMenu()
+})
+
+marks.addEventListener("pointerover", event => light(owner[event.target.dataset.piece] ?? null))
+marks.addEventListener("pointerleave", () => light(null))
+
+function light(person) {
+  if (person === lit || !$("menu").hidden) return
+  lit = person
+  render()
+}
+
+// The list of people
+
+function buildCards() {
+  const cards = project.people.map((person, n) => {
+    const card = document.createElement("button")
+    card.className = "card"
+    card.dataset.person = n
+    card.innerHTML = `<img src="person/${n}?${Date.now()}" alt="Person ${n + 1}" draggable="false">${icon("eye")}`
+    card.onclick = () => {
+      const on = standing(person) === "false"
+      setVisible(person.pieces, on)
+      if (video.paused && !person.pieces.some(piece => boxAt(piece, frame))) seek(person.best)
+    }
+    card.onpointerenter = card.onfocus = () => light(n)
+    card.onpointerleave = card.onblur = () => light(null)
+    return card
+  })
+  const brief = cards.filter((_, n) => project.people[n].brief)
+  $("people").replaceChildren(...cards.filter(card => !brief.includes(card)))
+  $("brief").replaceChildren(...brief)
+  $("more").hidden = !brief.length
+  $("more").open = false
+  $("ask").textContent = cards.length ? "Click anyone who should stay visible" : "No faces found"
+}
+
+// Everything that depends on the choices
+
+function render() {
+  if (!project) return
+  paint()
+  mark()
+  document.querySelectorAll(".card").forEach(card => {
+    card.setAttribute("aria-pressed", standing(project.people[card.dataset.person]))
+    card.classList.toggle("lit", +card.dataset.person === lit)
+  })
+  $("undo").disabled = !past.length
+
+  const last = Math.max(1, project.count - 1), percent = i => `${i / last * 100}%`
+  $("spans").replaceChildren(...(lit === null ? [] : project.people[lit].pieces.map(piece => {
+    const { first, boxes } = project.pieces[piece], span = document.createElement("i")
+    span.style.left = percent(first)
+    span.style.width = percent(boxes.length - 1)
+    return span
+  })))
+
+  $("drawn").hidden = !drawn.length
+  drawBars(percent)
+  $("blurs").replaceChildren(...drawn.map(blur => {
+    const row = document.createElement("li"), go = document.createElement("button"), bin = document.createElement("button")
+    row.classList.toggle("chosen", blur.id === chosen)
+    go.textContent = `${clock(blur.start)} – ${clock(blur.end)}`
+    go.onclick = () => {
+      chosen = blur.id
+      if (!drawnAt(blur, frame)) seek(blur.start)
+      render()
+    }
+    bin.innerHTML = icon("bin")
+    bin.setAttribute("aria-label", `Delete the blur at ${clock(blur.start)}`)
+    bin.onclick = () => remove(blur.id)
+    row.append(go, bin)
+    return row
+  }))
+}
+
+// Bars under the timeline show when each drawn blur is on. Drag the ends to change it.
+
+let pulling = null
+
+function drawBars(percent) {
+  if (pulling) return moveBar(percent)
+  $("bars").replaceChildren(...drawn.map(blur => {
+    const bar = document.createElement("div")
+    bar.className = "bar"
+    bar.dataset.id = blur.id
+    bar.classList.toggle("chosen", blur.id === chosen)
+    bar.onclick = () => { if (chosen !== blur.id) { chosen = blur.id; seek(blur.start); render() } }
+    if (blur.id === chosen) {
+      for (const [side, label] of [["start", "Start of blur"], ["end", "End of blur"]]) {
+        const grip = document.createElement("button")
+        grip.className = side === "start" ? "from" : "to"
+        grip.setAttribute("role", "slider")
+        grip.setAttribute("aria-label", label)
+        grip.setAttribute("aria-valuemin", 0)
+        grip.setAttribute("aria-valuemax", project.count - 1)
+        grip.setAttribute("aria-valuenow", blur[side])
+        grip.setAttribute("aria-valuetext", clock(blur[side]))
+        grip.dataset.side = side
+        grip.onpointerdown = event => pull(event, blur, side)
+        grip.onkeydown = event => {
+          const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
+          if (!by) return
+          event.preventDefault()
+          event.stopPropagation()
+          const before = snapshot()
+          setEnd(blur, side, blur[side] + by * (event.shiftKey ? Math.round(project.rate) : 1))
+          changed(before)
+          document.querySelector(`.bar [data-side="${side}"]`)?.focus()
+        }
+        bar.append(grip)
+      }
+    }
+    return bar
+  }))
+  moveBar(percent)
+}
+
+function moveBar(percent) {
+  drawn.forEach(blur => {
+    const bar = document.querySelector(`.bar[data-id="${blur.id}"]`)
+    if (!bar) return
+    bar.style.left = percent(blur.start)
+    bar.style.width = percent(blur.end - blur.start)
+    bar.querySelectorAll("b").forEach(dot => dot.remove())
+    if (blur.id !== chosen || blur.keys.length < 2) return
+    for (const key of blur.keys) {
+      if (key.i < blur.start || key.i > blur.end) continue
+      const dot = document.createElement("b")
+      dot.style.left = `${(key.i - blur.start) / Math.max(1, blur.end - blur.start) * 100}%`
+      bar.append(dot)
+    }
+  })
+}
+
+function setEnd(blur, side, i) {
+  const [first, last] = shotAt(blur.keys[0].i)
+  blur[side] = side === "start" ? clamp(i, first, blur.end) : clamp(i, blur.start, last)
+  seek(blur[side])
+}
+
+function pull(event, blur, side) {
+  event.preventDefault()
+  event.stopPropagation()
+  video.pause()
+  const grip = event.currentTarget, before = snapshot(), from = event.clientX, was = blur[side]
+  const perPixel = (project.count - 1) / $("bars").clientWidth
+  pulling = grip
+  grip.setPointerCapture(event.pointerId)
+  grip.onpointermove = move => {
+    setEnd(blur, side, was + Math.round((move.clientX - from) * perPixel))
+    render()
+  }
+  grip.onpointerup = grip.onpointercancel = () => {
+    grip.onpointermove = grip.onpointerup = grip.onpointercancel = pulling = null
+    if (before === snapshot()) render()
+    else changed(before)
+  }
+}
+
+// Playing and moving through the video
+
+let waiting = null
+
+function seek(i) {
+  i = clamp(Math.round(i), 0, project.count - 1)
+  $("seek").value = i
+  if (video.seeking) { waiting = i; return }
+  video.currentTime = Math.min((i + .5) / project.rate, Math.max(0, video.duration - .001) || Infinity)
+}
+
+function arrived(i) {
+  if (!project) return
+  frame = clamp(i, 0, project.count - 1)
+  if (waiting === null) $("seek").value = frame
+  $("clock").textContent = `${clock(frame)} / ${clock(project.count - 1)}`
+  paint()
+  mark()
+}
+
+video.addEventListener("seeked", () => {
+  if (waiting !== null) { const next = waiting; waiting = null; seek(next) }
+  else arrived(Math.floor(video.currentTime * project.rate + 1e-3))
+})
+video.addEventListener("loadeddata", () => arrived(0))
+if (video.requestVideoFrameCallback) {
+  const next = (_, info) => {
+    if (project) arrived(Math.round(info.mediaTime * project.rate))
+    video.requestVideoFrameCallback(next)
+  }
+  video.requestVideoFrameCallback(next)
+} else {
+  const next = () => {
+    if (project && !video.paused) arrived(Math.floor(video.currentTime * project.rate + 1e-3))
+    requestAnimationFrame(next)
+  }
+  next()
+}
+
+function toggle() {
+  if (!video.paused) return video.pause()
+  closeMenu()
+  if (drawing) setDrawing(false)
+  video.play()
+}
+for (const kind of ["play", "pause"]) video.addEventListener(kind, () => {
+  $("play").innerHTML = icon(video.paused ? "play" : "pause")
+  $("play").setAttribute("aria-label", video.paused ? "Play" : "Pause")
+})
+
+$("play").onclick = toggle
+$("seek").oninput = event => { video.pause(); closeMenu(); seek(+event.target.value) }
+$("draw").onclick = () => setDrawing(!drawing)
+$("undo").onclick = () => step(past, future)
+$("choose").onclick = $("other").onclick = choose
+$("reveal").onclick = () => send("reveal").catch(lost)
+$("save").onclick = async () => {
+  clearTimeout(keeping)
+  keeping = null
+  try { showSaving((await send("save", choices())).saving); watch() } catch (error) { lost(error) }
+}
+
+addEventListener("keydown", event => {
+  if (!project) return
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+    event.preventDefault()
+    return event.shiftKey ? step(future, past) : step(past, future)
+  }
+  if (event.metaKey || event.ctrlKey || event.altKey) return
+  const onButton = event.target.closest("button, summary")
+  if (event.key === " " && !onButton) { event.preventDefault(); toggle() }
+  else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault()
+    video.pause()
+    closeMenu()
+    const by = event.shiftKey ? Math.round(project.rate) : 1
+    seek((waiting ?? +$("seek").value) + (event.key === "ArrowLeft" ? -by : by))
+  } else if (event.key === "Escape") {
+    if (!$("menu").hidden) closeMenu()
+    else { chosen = null; setDrawing(false) }
+  } else if ((event.key === "Backspace" || event.key === "Delete") && chosen && !onButton) remove(chosen)
+})
+
+watch()
+</script>
+</body>
+</html>
